@@ -1,0 +1,344 @@
+---
+title: "Getting started with ghroute"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with ghroute}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+## Running this vignette downloads a ~4 MB map and needs a working Java
+## installation, so code is only evaluated when GHROUTE_EVAL_VIGNETTE is set
+## (as in the pkgdown website build).
+run <- nzchar(Sys.getenv("GHROUTE_EVAL_VIGNETTE"))
+## the maps are drawn with leaflet
+run_map <- run && requireNamespace("leaflet", quietly = TRUE)
+run_sf_map <- run_map && requireNamespace("sf", quietly = TRUE)
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  eval = run,
+  fig.width = 6,
+  fig.height = 5
+)
+```
+
+**ghroute** computes street routes in R using the
+[GraphHopper](https://www.graphhopper.com/) routing engine and
+[OpenStreetMap](https://www.openstreetmap.org) (OSM) data. GraphHopper runs
+inside your R session through rJava, so there is no web API, key or server to
+set up.
+
+This vignette covers:
+
+1. installing ghroute and its Java requirements,
+2. building a router from an OSM extract,
+3. computing single and batch routes,
+4. the three output formats,
+5. routing profiles, alternative routes and turn-by-turn instructions.
+
+## Installation
+
+ghroute requires **Java 8 or newer** and the **rJava** package.
+
+```{r, eval = FALSE}
+# 1. Install a JDK (e.g. from https://adoptium.net/), then on macOS/Linux run
+#    `R CMD javareconf` in a terminal so R can find it.
+
+# 2. Install and test rJava
+install.packages("rJava")
+rJava::.jinit()
+
+# 3. Install ghroute
+# install.packages("remotes")
+remotes::install_github("janithwanni/ghroute")
+
+# Optional: route output as simple features
+install.packages("sf")
+```
+
+If `rJava::.jinit()` fails, R is not finding your Java installation; rerun
+`R CMD javareconf` and reinstall rJava from source.
+
+### Java memory
+
+GraphHopper keeps the routing graph in memory. Small regions (a city or a
+small country) work with the defaults; for large countries or continents,
+give Java more memory. This must happen **before Java starts**, i.e. before
+the first call to `router()` or before loading any other package that uses
+Java:
+
+```{r, eval = FALSE}
+options(java.parameters = "-Xmx8g")  # allow Java up to 8 GB
+library(ghroute)
+```
+
+## Getting map data
+
+Routing works on an OSM extract in `.osm.pbf` format.
+[Geofabrik](https://download.geofabrik.de/) offers extracts for continents,
+countries and many sub-regions. We use the Maldives here because it is small (about 4 MB).
+
+```{r download}
+library(ghroute)
+
+options(timeout = 600)  # the default 60 s download timeout is often too short
+pbf <- file.path(tempdir(), "maldives-latest.osm.pbf")
+if (!file.exists(pbf))
+  download.file("https://download.geofabrik.de/asia/maldives-latest.osm.pbf",
+                pbf, mode = "wb", quiet = TRUE)
+```
+
+## Creating a router
+
+`router()` imports the map and builds a routing graph, which it stores in a
+cache directory:
+
+```{r router, results = "hide", message = FALSE}
+cache <- file.path(tempdir(), "gh-cache-maldives")
+router(pbf, cache)
+```
+
+The first call can take from seconds (small regions) to many minutes (large
+countries). After that, calling `router()` with the same `path` loads the
+existing cache, which is fast. Keep the cache somewhere permanent if you will
+route on the same map again.
+
+By default the router uses one profile, `"car"`, with the `"fastest"`
+weighting, and becomes the *default router* used by `route()`.
+
+> **Note:** the cache is tied to the profiles it was built with. If you change
+> `profiles`, use a new cache directory (or delete the old one).
+
+## Computing routes
+
+### A single route
+
+Pass the start latitude and longitude, then the end latitude and longitude:
+
+```{r single}
+rt <- route(4.1731, 73.5050, 4.1760, 73.5175)
+str(rt)
+```
+
+The result is a matrix of points along the route. Note the column order:
+**latitude first**, then longitude.
+
+We can draw it on an interactive map with the
+[leaflet](https://rstudio.github.io/leaflet/) package (note that leaflet
+takes longitude and latitude as separate arguments):
+
+```{r single-plot, eval = run_map}
+library(leaflet)
+
+leaflet() %>%
+  addTiles() %>%
+  addPolylines(lng = rt[, "lon"], lat = rt[, "lat"], weight = 4) %>%
+  addCircleMarkers(lng = rt[c(1, nrow(rt)), "lon"],
+                   lat = rt[c(1, nrow(rt)), "lat"],
+                   radius = 5, color = c("darkgreen", "darkred"),
+                   label = c("start", "end"))
+```
+
+### Many routes at once
+
+To route many origin–destination pairs, pass a matrix with four columns:
+`lat1, lon1, lat2, lon2`. Each row is one route.
+
+```{r batch}
+m <- matrix(c( 4.1731, 73.5050,  4.1760, 73.5175,   # across Malé
+               4.1731, 73.5050,  4.2120, 73.5420,   # Malé -> Hulhumalé
+              -0.6930, 73.1560, -0.6050, 73.0880),  # Gan -> Hithadhoo (Addu)
+            ncol = 4, byrow = TRUE)
+
+rts <- route(m)
+head(rts)
+```
+
+All routes are returned in one matrix; the `index` column gives the input row
+each point belongs to. `rts2list()` splits it into one matrix per input row
+(with `NULL` for routes that failed):
+
+```{r batch-list}
+paths <- rts2list(rts, nrow(m))
+sapply(paths, nrow)
+```
+
+Each path can be added to a leaflet map as its own line:
+
+```{r batch-plot, eval = run_map}
+cols <- c("#1b9e77", "#d95f02", "#7570b3")
+map <- leaflet() %>% addTiles()
+for (i in seq_along(paths))
+  if (!is.null(paths[[i]]))
+    map <- addPolylines(map, lng = paths[[i]][, "lon"],
+                        lat = paths[[i]][, "lat"],
+                        color = cols[i], weight = 4, opacity = 0.8,
+                        label = paste("route", i))
+map
+```
+
+### Parallel routing
+
+For large batches, use several threads:
+
+```{r threads}
+set.seed(1)
+n <- 1000
+big <- cbind(runif(n, 4.170, 4.180), runif(n, 73.502, 73.518),   # Malé
+             runif(n, 4.205, 4.225), runif(n, 73.535, 73.545))  # Hulhumalé
+system.time(route(big, silent = TRUE))
+system.time(route(big, silent = TRUE, threads = 4))
+```
+
+`silent = TRUE` suppresses the warning issued when some routes cannot be
+found (for example when a point is far from any road).
+
+## Output formats
+
+The `output` argument controls what `route()` returns.
+
+### `"matrix"` (default)
+
+A matrix of `lat`/`lon` points, plus an `index` column when several routes are
+requested. This is the fastest and most compact format. Failed routes simply
+have no rows.
+
+### `"sf"`
+
+A data frame with one row per input route containing the travel `time` (in
+seconds), the distance `dist` (in metres) and a `geometry` column of line
+strings. Failed routes get an empty line string. Requires the **sf** package.
+
+```{r sf, eval = run && requireNamespace("sf", quietly = TRUE)}
+rts_sf <- route(m, output = "sf")
+rts_sf
+
+# travel time in minutes and distance in km
+data.frame(minutes = rts_sf$time / 60, km = rts_sf$dist / 1000)
+```
+
+Coordinates are WGS 84 longitude/latitude. Set the CRS explicitly if you want
+to combine the result with other spatial data:
+
+```{r sf-crs, eval = run && requireNamespace("sf", quietly = TRUE)}
+sf::st_crs(rts_sf) <- 4326
+```
+
+With the CRS set, the sf object can be passed straight to leaflet, and its
+columns used for labels:
+
+```{r sf-plot, eval = run_sf_map}
+leaflet(rts_sf) %>%
+  addTiles() %>%
+  addPolylines(color = cols, weight = 4, opacity = 0.8,
+               label = sprintf("%.0f min, %.1f km",
+                               rts_sf$time / 60, rts_sf$dist / 1000))
+```
+
+### `"gh"`
+
+A `GHRoutes` object, which wraps the underlying GraphHopper Java results. It
+behaves like a read-only list with one element per input row and gives full
+access to GraphHopper's API, including error details and turn-by-turn
+instructions.
+
+```{r gh}
+rts_gh <- route(m, output = "gh")
+rts_gh
+
+p <- rts_gh[[2]]
+p
+head(as.matrix(p))
+```
+
+Each element is a `GHPath` whose `$path` field is a GraphHopper
+`ResponsePath` Java object, so any of its methods can be called:
+
+```{r gh-java}
+p$path$getDistance()   # metres
+p$path$getTime() / 1000 / 60   # minutes
+```
+
+#### Turn-by-turn instructions
+
+```{r instructions}
+ins <- p$path$getInstructions()
+tr  <- gh.translation("en")
+steps <- vapply(seq_len(ins$size()),
+                function(j) ins$get(j - 1L)$getTurnDescription(tr),
+                character(1))
+head(steps, 10)
+```
+
+`gh.translation()` accepts other GraphHopper locales such as `"de"` or `"fr"`.
+
+## Routing profiles
+
+A profile defines how routes are computed: the vehicle (`"car"`, `"foot"`,
+`"bike"`, ...), the weighting (`"fastest"` or `"shortest"`) and whether turn
+costs are taken into account. Profiles are created with `gh.profile()` and
+passed to `router()`. A character vector is shorthand for profiles with
+default settings.
+
+```{r profiles, results = "hide", message = FALSE}
+cache2 <- file.path(tempdir(), "gh-cache-maldives-multi")
+router(pbf, cache2,
+       profiles = list(gh.profile("car"),
+                       gh.profile("car_short", vehicle = "car",
+                                  weighting = "shortest"),
+                       gh.profile("foot")))
+```
+
+Select a profile per call with `profile =` (the first one is the default):
+
+```{r profiles-use, eval = run && requireNamespace("sf", quietly = TRUE)}
+cmp <- rbind(
+  car       = as.data.frame(route(m[2, , drop = FALSE], output = "sf"))[, 1:2],
+  car_short = as.data.frame(route(m[2, , drop = FALSE], profile = "car_short",
+                                  output = "sf"))[, 1:2],
+  foot      = as.data.frame(route(m[2, , drop = FALSE], profile = "foot",
+                                  output = "sf"))[, 1:2]
+)
+transform(cmp, minutes = round(time / 60), km = round(dist / 1000, 1))
+```
+
+### Several routers
+
+`router()` returns the router object. Use `make.default = FALSE` to keep the
+current default and pass a router explicitly with `route(..., router = )`:
+
+```{r, eval = FALSE}
+r_car  <- router(pbf, cache,  make.default = FALSE)
+r_multi <- router(pbf, cache2, make.default = FALSE)
+route(m, router = r_car)
+route(m, router = r_multi, profile = "foot")
+```
+
+### Preparing caches ahead of time
+
+With `open = FALSE`, `router()` builds and saves the cache without keeping a
+router in memory. This is useful for preparing large maps in a separate batch
+job:
+
+```{r, eval = FALSE}
+router("europe-latest.osm.pbf", "gh-cache-europe", open = FALSE)
+```
+
+## Tips and troubleshooting
+
+- **Coordinates are latitude first.** Inputs and outputs use `lat, lon`, the
+  opposite of the `x, y` (lon, lat) order used by sf and most GIS tools.
+- **Failed routes.** Points far from the road network (or on unconnected
+  islands) produce warnings. In `"matrix"` output those routes have no rows,
+  in `"sf"` output they have empty geometries and in `"gh"` output
+  `is.na(rts)` flags them.
+- **Out of memory.** Increase `java.parameters` (see above) in a fresh R
+  session.
+- **Changed profiles but nothing happens.** Profiles are baked into the cache;
+  use a new cache directory.
+
+```{r cleanup, include = FALSE}
+unlink(c(cache, cache2), recursive = TRUE)
+```

@@ -163,27 +163,27 @@ are also automatically added to the contraction hierarchies
 dst <- tempfile("osm", fileext=".pbf")
 cache <- tempfile("router-cache")
 
-## download OSM map of Cyprus
-download.file("https://download.geofabrik.de/europe/cyprus-latest.osm.pbf", dst, mode="wb")
+## download OSM map of the Maldives
+download.file("https://download.geofabrik.de/asia/maldives-latest.osm.pbf", dst, mode="wb")
 
 library(ghroute)
-## create router for Cyprus with defaults car and fastest
+## create router for the Maldives with defaults car and fastest
 router(dst, cache)
 
 ## compute single route between two points
-rt = route(34.7592, 32.4123, 34.7996, 32.4517)
+rt = route(4.1731, 73.5050, 4.1760, 73.5175)
 
 ## by default the result is a lat/lon matrix
 str(rt)
 
 par(mar=rep(0,4))
-plot(rt[,2], rt[,1], ty='l', asp=1/cos(32.4/180*pi))
+plot(rt[,2], rt[,1], ty='l', asp=1/cos(4.2/180*pi))
 
 ## it is also possible to compute multiple different
 ## routes by supplying a start-end matrix
-m = matrix(c(34.7592, 32.4123, 34.7996, 32.4517,
-             34.7592, 32.4123, 34.6791, 33.044,
-             34.9827, 33.7348, 35.1716, 33.3616),,4,TRUE)
+m = matrix(c( 4.1731, 73.5050,  4.1760, 73.5175,
+              4.1731, 73.5050,  4.2120, 73.5420,
+             -0.6930, 73.1560, -0.6050, 73.0880),,4,TRUE)
 
 ## the result is a big matrix with "index" column
 ## refering to the input row
@@ -196,7 +196,7 @@ str(rts)
 res = rts2list(rts, nrow(m))
 str(res)
 
-plot(rts[,2], rts[,1], ty='n', asp=1/cos(32.4/180*pi))
+plot(rts[,2], rts[,1], ty='n', asp=1/cos(4.2/180*pi))
 for (o in res) lines(o[,2], o[,1])
 
 ## if you have sf package, you can get sfc instead:

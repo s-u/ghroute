@@ -6,9 +6,9 @@ if (!nzchar(Sys.getenv("RUN_TESTS"))) {
     base::quit("no")
 }
 
-pbf <- "osm/cyprus.pbf"
-pbf.url <- "https://download.geofabrik.de/europe/cyprus-latest.osm.pbf"
-ghcache <- "gh-cache-cyprus"
+pbf <- "osm/maldives.pbf"
+pbf.url <- "https://download.geofabrik.de/asia/maldives-latest.osm.pbf"
+ghcache <- "gh-cache-maldives"
 
 if (!file.exists(pbf)) {
     if (!dir.exists("osm"))
@@ -26,16 +26,16 @@ if (dir.exists(ghcache)) {
 }
 
 cat("--- Creating Router\n")
-router("osm/cyprus.pbf", ghcache)
+router(pbf, ghcache)
 
 cat("\n--- Routing\n")
 ## two-point version
-rts = route(34.7592, 32.4123, 34.7996, 32.4517)
+rts = route(4.1731, 73.5050, 4.1760, 73.5175)
 
 ## matrix version
-m = matrix(c(34.7592, 32.4123, 34.7996, 32.4517,
-             34.7592, 32.4123, 34.6791, 33.044,
-             34.9827, 33.7348, 35.1716, 33.3616),,4,TRUE)
+m = matrix(c( 4.1731, 73.5050,  4.1760, 73.5175,
+              4.1731, 73.5050,  4.2120, 73.5420,
+             -0.6930, 73.1560, -0.6050, 73.0880),,4,TRUE)
 ## matrix, best
 rts = route(m)
 
