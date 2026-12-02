@@ -61,3 +61,53 @@ table(rts[,3])
 rte = route(me, output="gh")
 
 rta = route(me, output="gh", alt=TRUE)
+
+cat("\n--- Instructions\n")
+ins = gh.instructions(rte[[1]])
+stopifnot(nrow(ins) == 13L,
+          identical(ins$step, seq_len(nrow(ins))),
+          abs(sum(ins$distance) - rte[[1]]$path$getDistance()) < 1e-6,
+          abs(sum(ins$time) - rte[[1]]$path$getTime() / 1000) < 1e-6,
+          ins$from[1] == 1L,
+          ins$to[nrow(ins)] == nrow(ghroute:::ll(rte[[1]])))
+
+ins_all = gh.instructions(rta)
+stopifnot(nrow(ins_all) > 0L,
+          all(c("route", "alt", "step") %in% names(ins_all)),
+          all(ins_all$route %in% seq_len(nrow(me))))
+
+if (have.sf) {
+    ins_sf = gh.instructions(rta, geometry="sf")
+    stopifnot(inherits(ins_sf, "sf"),
+              nrow(ins_sf) == nrow(ins_all),
+              all(as.character(sf::st_geometry_type(ins_sf$geometry)) ==
+                  "LINESTRING"),
+              all(as.character(sf::st_geometry_type(ins_sf$point)) ==
+                  "POINT"),
+              sf::st_crs(ins_sf)$epsg == 4326L)
+}
+
+cat("\n--- Profiles\n")
+pr = gh.profiles()
+stopifnot(is.data.frame(pr),
+          nrow(pr) == 1L,
+          isTRUE(pr$default[1]),
+          identical(gh.profiles(rta)$name, pr$name))
+
+## non-default routers must not fall back to the global default profile
+rt_nd = router(pbf, ghcache, make.default=FALSE)
+r1 = route(m[1, , drop=FALSE], router=rt_nd, output="gh")
+stopifnot(identical(gh.profiles(rt_nd)$name, pr$name),
+          length(r1$success) == 1L, isTRUE(r1$success))
+r2 = route(m[1, , drop=FALSE], router=rt_nd,
+           profile=gh.profile("car"), output="gh")
+stopifnot(length(r2$success) == 1L, isTRUE(r2$success))
+## the legacy default-profile store must not be consulted
+ghenv = getFromNamespace("gh", "ghroute")
+old.profile = ghenv$default.profile
+ghenv$default.profile = "not-a-profile"
+r3 = route(m[1, , drop=FALSE], router=rt_nd, output="gh")
+ghenv$default.profile = old.profile
+stopifnot(length(r3$success) == 1L, isTRUE(r3$success))
+
+cat("Instructions and profiles OK\n")

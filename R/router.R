@@ -18,6 +18,28 @@ gh.profile <- function(name, vehicle=name, weighting="fastest", turn.costs=FALSE
 
 .default <- function() if (is.null(gh$router)) stop("No default router is present") else gh$router
 
+gh.profiles <- function(router = .default()) {
+	if (inherits(router, "GHRoutes"))
+		router <- router$router
+	h <- .jcall(router, "Lcom/graphhopper/GraphHopper;", "getGraphHopper")
+	pl <- .jcall(h, "Ljava/util/List;", "getProfiles")
+	n <- .jcall(pl, "I", "size")
+	if (n == 0L)
+		return(data.frame(name = character(), vehicle = character(),
+		                  weighting = character(), turn.costs = logical(),
+		                  default = logical(), stringsAsFactors = FALSE))
+	rows <- lapply(seq_len(n), function(i) {
+		p <- .jcall(pl, "Ljava/lang/Object;", "get", as.integer(i - 1L))
+		data.frame(name = .jcall(p, "S", "getName"),
+		           vehicle = .jcall(p, "S", "getVehicle"),
+		           weighting = .jcall(p, "S", "getWeighting"),
+		           turn.costs = .jcall(p, "Z", "isTurnCosts"),
+		           default = i == 1L,
+		           stringsAsFactors = FALSE)
+	})
+	do.call(rbind, rows)
+}
+
 router <- function(osm.file, path="graphhopper-cache", profiles="car", open=TRUE, make.default=TRUE) {
 	osm.file <- path.expand(osm.file)
 	path <- path.expand(path)
@@ -58,7 +80,12 @@ route.matrix <- function(x, profile, times, alt=FALSE, output=c("matrix","sf","g
                     warning("only gh output supports alternative routes, returning best route only")
                     alt <- FALSE
                 })
-    if (missing(profile)) profile <- gh$default.profile
+    if (missing(profile)) {
+        prof <- gh.profiles(router)
+        if (!nrow(prof)) stop("The router has no profiles")
+        profile <- prof$name[1L]
+    } else if (methods::is(profile, "jobjRef"))
+        profile <- .jcall(profile, "S", "getName")
     if (ncol(x) == 2) { ## one route, many points
         if (nrow(x) < 2)
             stop("Need at least two waypoints")
