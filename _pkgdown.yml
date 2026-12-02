@@ -1,0 +1,18 @@
+template:
+  bootstrap: 5
+
+navbar:
+  structure:
+    left: [intro, reference, articles]
+    right: [search, github]
+
+reference:
+  - title: Routing
+    desc: Create a router and compute routes.
+    contents:
+      - router
+      - rts2list
+  - title: Route objects
+    desc: Results returned by `route(output = "gh")`.
+    contents:
+      - GHRoutes
