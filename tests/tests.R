@@ -62,6 +62,30 @@ rte = route(me, output="gh")
 
 rta = route(me, output="gh", alt=TRUE)
 
+cat("\n--- Unconnected locations\n")
+## both points snap to the road network, but the islands are not connected
+## ("Connection between locations not found") - this must not lose the batch
+mu <- rbind(m, c(4.1731, 73.5050, -0.6930, 73.1560), m[1,])
+for (thr in c(1L, 4L)) {
+    ok <- suppressWarnings(route(mu, output="gh", threads=thr))
+    stopifnot(identical(ok$success, c(TRUE, TRUE, TRUE, FALSE, TRUE)),
+              rJava::is.jnull(ok$paths[[4]]),
+              !any(ok$points[,3] == 4))
+    pts <- suppressWarnings(route(mu, threads=thr))
+    stopifnot(setequal(unique(pts[,3]), c(1, 2, 3, 5)))
+    if (have.sf) {
+        st <- suppressWarnings(route(mu, output="sf", threads=thr))
+        stopifnot(nrow(st) == nrow(mu),
+                  is.na(st$dist[4]), is.na(st$time[4]),
+                  all(!is.na(st$dist[-4])))
+    }
+}
+## alt=TRUE keeps the failed response (and its errors) for inspection
+ua <- suppressWarnings(route(mu, output="gh", alt=TRUE))
+stopifnot(!ua$success[4], ua$responses[[4]]$hasErrors())
+## single unconnected route returns an empty matrix rather than an error
+stopifnot(nrow(suppressWarnings(route(mu[4, , drop=FALSE]))) == 0L)
+
 cat("\n--- Instructions\n")
 ins = gh.instructions(rte[[1]])
 stopifnot(nrow(ins) == 13L,
