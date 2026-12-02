@@ -8,3 +8,5 @@
 ^Meta$
 ^tests/testthat/osm$
 ^tests/testthat/gh-cache
+^README\.Rmd$
+^PLAN\.md$
