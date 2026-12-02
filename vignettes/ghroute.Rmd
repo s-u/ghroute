@@ -9,16 +9,13 @@ vignette: >
 
 ```{r setup, include = FALSE}
 ## Running this vignette downloads a ~4 MB map and needs a working Java
-## installation, so code is only evaluated when GHROUTE_EVAL_VIGNETTE is set
-## (as in the pkgdown website build).
-run <- nzchar(Sys.getenv("GHROUTE_EVAL_VIGNETTE"))
-## the maps are drawn with leaflet
-run_map <- run && requireNamespace("leaflet", quietly = TRUE)
-run_sf_map <- run_map && requireNamespace("sf", quietly = TRUE)
+## installation. Chunks using the suggested packages sf and leaflet only run
+## when those packages are installed.
+has_sf <- requireNamespace("sf", quietly = TRUE)
+has_leaflet <- requireNamespace("leaflet", quietly = TRUE)
 knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>",
-  eval = run,
   fig.width = 6,
   fig.height = 5
 )
@@ -129,11 +126,11 @@ We can draw it on an interactive map with the
 [leaflet](https://rstudio.github.io/leaflet/) package (note that leaflet
 takes longitude and latitude as separate arguments):
 
-```{r single-plot, eval = run_map}
+```{r single-plot, eval = has_leaflet}
 library(leaflet)
 
 leaflet() %>%
-  addTiles() %>%
+  addProviderTiles("Esri.WorldStreetMap") %>%
   addPolylines(lng = rt[, "lon"], lat = rt[, "lat"], weight = 4) %>%
   addCircleMarkers(lng = rt[c(1, nrow(rt)), "lon"],
                    lat = rt[c(1, nrow(rt)), "lat"],
@@ -165,12 +162,15 @@ paths <- rts2list(rts, nrow(m))
 sapply(paths, nrow)
 ```
 
-Each path can be added to a leaflet map as its own line:
+Each path can be added to a leaflet map as its own line. A leaflet map zooms
+to fit everything on it, and the third route (in Addu) is about 500 km south
+of the other two, so we map only the two Malé routes:
 
-```{r batch-plot, eval = run_map}
+```{r batch-plot, eval = has_leaflet}
 cols <- c("#1b9e77", "#d95f02", "#7570b3")
-map <- leaflet() %>% addTiles()
-for (i in seq_along(paths))
+male <- 1:2  # rows of `m` in the Malé area
+map <- leaflet() %>% addProviderTiles("Esri.WorldStreetMap")
+for (i in male)
   if (!is.null(paths[[i]]))
     map <- addPolylines(map, lng = paths[[i]][, "lon"],
                         lat = paths[[i]][, "lat"],
@@ -211,7 +211,7 @@ A data frame with one row per input route containing the travel `time` (in
 seconds), the distance `dist` (in metres) and a `geometry` column of line
 strings. Failed routes get an empty line string. Requires the **sf** package.
 
-```{r sf, eval = run && requireNamespace("sf", quietly = TRUE)}
+```{r sf, eval = has_sf}
 rts_sf <- route(m, output = "sf")
 rts_sf
 
@@ -222,19 +222,18 @@ data.frame(minutes = rts_sf$time / 60, km = rts_sf$dist / 1000)
 Coordinates are WGS 84 longitude/latitude. Set the CRS explicitly if you want
 to combine the result with other spatial data:
 
-```{r sf-crs, eval = run && requireNamespace("sf", quietly = TRUE)}
+```{r sf-crs, eval = has_sf}
 sf::st_crs(rts_sf) <- 4326
 ```
 
 With the CRS set, the sf object can be passed straight to leaflet, and its
 columns used for labels:
 
-```{r sf-plot, eval = run_sf_map}
-leaflet(rts_sf) %>%
-  addTiles() %>%
-  addPolylines(color = cols, weight = 4, opacity = 0.8,
-               label = sprintf("%.0f min, %.1f km",
-                               rts_sf$time / 60, rts_sf$dist / 1000))
+```{r sf-plot, eval = has_leaflet && has_sf}
+leaflet(rts_sf[male, ]) %>%
+  addProviderTiles("Esri.WorldStreetMap") %>%
+  addPolylines(color = cols[male], weight = 4, opacity = 0.8,
+               label = ~sprintf("%.0f min, %.1f km", time / 60, dist / 1000))
 ```
 
 ### `"gh"`
@@ -264,15 +263,45 @@ p$path$getTime() / 1000 / 60   # minutes
 #### Turn-by-turn instructions
 
 ```{r instructions}
-ins <- p$path$getInstructions()
-tr  <- gh.translation("en")
-steps <- vapply(seq_len(ins$size()),
-                function(j) ins$get(j - 1L)$getTurnDescription(tr),
-                character(1))
-head(steps, 10)
+ins <- gh.instructions(p)
+ins
 ```
 
-`gh.translation()` accepts other GraphHopper locales such as `"de"` or `"fr"`.
+`gh.instructions()` returns one row per step with the sign, a snake-case
+`direction`, street, localized `text`, distance in metres, time in seconds and
+the `from`/`to` point indices. It also works on a whole `GHRoutes` result,
+where `route` and `alt` identify the input row and alternative:
+
+```{r instructions-all}
+ins_all <- gh.instructions(rts_gh)
+ins_all
+```
+
+With the `sf` package, per-step lines and maneuver points can be added:
+
+```{r instructions-sf, eval = has_sf}
+ins_sf <- gh.instructions(rts_gh, geometry = "sf")
+ins_sf[, c("route", "step", "direction", "distance")]
+```
+
+Each step's line can be drawn on a map, here for the Malé → Hulhumalé route
+(the routes in `m` are hundreds of kilometres apart, so we map one at a time).
+Hover over a step or maneuver point to see its instruction:
+
+```{r instructions-map, eval = has_sf && has_leaflet}
+steps <- ins_sf[ins_sf$route == 2, ]
+step_cols <- colorNumeric("viridis", steps$step)  # dark = start, yellow = end
+
+leaflet(steps) %>%
+  addProviderTiles("Esri.WorldStreetMap") %>%
+  addPolylines(color = ~step_cols(step), weight = 5, opacity = 0.9,
+               label = ~text) %>%
+  addCircleMarkers(data = steps$point, radius = 4, color = "black",
+                   weight = 1, fillOpacity = 1, label = steps$text)
+```
+
+`gh.translation()` accepts other GraphHopper locales such as `"de"` or `"fr"`;
+pass `locale =` to `gh.instructions()` to get localized text.
 
 ## Routing profiles
 
@@ -291,9 +320,16 @@ router(pbf, cache2,
                        gh.profile("foot")))
 ```
 
+The configured profiles can be inspected with `gh.profiles()`:
+
+```{r profiles-list}
+gh.profiles()
+gh.profiles(rts_gh)   # profiles of the router that produced rts_gh
+```
+
 Select a profile per call with `profile =` (the first one is the default):
 
-```{r profiles-use, eval = run && requireNamespace("sf", quietly = TRUE)}
+```{r profiles-use, eval = has_sf}
 cmp <- rbind(
   car       = as.data.frame(route(m[2, , drop = FALSE], output = "sf"))[, 1:2],
   car_short = as.data.frame(route(m[2, , drop = FALSE], profile = "car_short",
