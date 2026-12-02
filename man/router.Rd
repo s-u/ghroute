@@ -14,6 +14,8 @@
 \code{route} computes a route using the specified router.
 
 \code{gh.profile} defines a new routing profile
+
+\code{gh.profiles} lists the profiles configured for a router.
 }
 \usage{
 router(osm.file, path = "graphhopper-cache", profiles = "car", open = TRUE,
@@ -47,8 +49,9 @@ gh.translation(locale)
   \item{start.lon}{scalar numeric, longitude of the starting point}
   \item{end.lat}{scalar numeric, latitude of the end point}
   \item{end.lon}{scalar numeric, longitude of the end point}
-  \item{profile}{either a string or a \code{ghprofile} object. If not
-    specified, defaults to the first profile of the router}
+  \item{profile}{either a string or an object returned by
+    \code{gh.profile()}. If not specified, defaults to the first profile
+    configured for \code{router}}
   \item{output}{desired output format: \code{"matrix"} for a matrix
     describing the paths, \code{"sf"} for a data frame with a
     \code{"sfc"} geometry column or \code{"gh"} GraphHoppe objects.}
@@ -123,6 +126,9 @@ alternative routes.
 \code{com.graphhopper.config.Profile}. Note that since it is a Java
 object it can be modified by calling methods on it before passing
 it to \code{router}.
+
+\code{gh.profiles} returns a data frame with the columns \code{name},
+\code{vehicle}, \code{weighting}, \code{turn.costs} and \code{default}.
 }
 %\references{
 %}
@@ -157,8 +163,10 @@ are also automatically added to the contraction hierarchies
 (see \code{profiles_ch:} section and
 \code{com.graphhopper.config.CHProfile}).
 }
-%\seealso{
-%}
+\seealso{
+  \code{\link{GHRoutes}}, \code{\link{gh.instructions}},
+  \code{\link{gh.profiles}}
+}
 \examples{
 dst <- tempfile("osm", fileext=".pbf")
 cache <- tempfile("router-cache")
@@ -214,14 +222,14 @@ rts
 
 rts[[1]]
 
-## expert use - return turn-by-turn instructions by querying the Java object
-## get the instructions object
-ins <- rts[[1]]$path$getInstructions()
-## use English locale
-tr <- gh.translation("en")
-## get the descriptions
-sapply(seq.int(ins$size()),
-       function(j) ins$get(j - 1L)$getTurnDescription(tr))
+## turn-by-turn instructions as a data frame
+gh.instructions(rts[[1]])
+
+## all routes at once, with sf geometries if sf is available
+if (have.sf) print(gh.instructions(rts, geometry = "sf"))
+
+## profiles configured for the default router
+gh.profiles()
 
 ## clean up
 unlink(c(dst, cache), TRUE, FALSE, FALSE)

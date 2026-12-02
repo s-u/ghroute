@@ -16,3 +16,8 @@ reference:
     desc: Results returned by `route(output = "gh")`.
     contents:
       - GHRoutes
+  - title: Navigation
+    desc: Turn-by-turn instructions and routing profiles.
+    contents:
+      - gh.instructions
+      - gh.profiles
