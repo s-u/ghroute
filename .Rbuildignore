@@ -6,3 +6,5 @@
 ^\.Rproj\.user$
 ^doc$
 ^Meta$
+^tests/testthat/osm$
+^tests/testthat/gh-cache
