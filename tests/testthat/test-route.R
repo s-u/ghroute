@@ -87,3 +87,32 @@ test_that("a single unconnected route returns an empty matrix", {
     expect_warning(rt <- route(routes_unconnected()[4, , drop = FALSE]), "not successful")
     expect_equal(nrow(rt), 0L)
 })
+
+test_that("avoid routes around blocked areas", {
+    maldives_router()
+    p <- routes_ok()[1, ]
+    usual <- route(p[1], p[2], p[3], p[4])
+    mid <- usual[nrow(usual) %/% 2, ]
+    blk <- sprintf("%f,%f,60", mid[1], mid[2])
+
+    rt <- route(p[1], p[2], p[3], p[4], avoid = blk)
+    expect_identical(colnames(rt), c("lat", "lon"))
+    expect_false(isTRUE(all.equal(rt, usual)))
+
+    gh <- route(routes_ok(), avoid = blk, output = "gh")
+    expect_s3_class(gh, "GHRoutes")
+    expect_true(all(gh$success))
+    expect_gt(nrow(gh.instructions(gh[[1]])), 0L)
+
+    ## a start point inside the blocked area fails only its own route
+    me <- rbind(routes_ok(), c(mid, p[3:4]))
+    expect_warning(bad <- route(me, avoid = blk, output = "gh"), "1 routes were not successful")
+    expect_identical(bad$success, c(TRUE, TRUE, TRUE, FALSE))
+
+    skip_if_not(have_sf(), "sf not installed")
+    poly <- sf::st_buffer(sf::st_sfc(sf::st_point(mid[2:1]), crs = 4326), 60)
+    st <- route(routes_ok(), avoid = poly, output = "sf")
+    expect_s3_class(st, "sf")
+    expect_equal(nrow(st), 3L)
+    expect_false(anyNA(st$dist))
+})

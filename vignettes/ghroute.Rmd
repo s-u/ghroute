@@ -195,6 +195,43 @@ system.time(route(big, silent = TRUE, threads = 4))
 `silent = TRUE` suppresses the warning issued when some routes cannot be
 found (for example when a point is far from any road).
 
+### Avoiding areas
+
+`avoid` routes around areas such as a flooded street or a closed bridge. Every
+road touching one of the areas is blocked. The simplest form is a string in
+GraphHopper's `block_area` format: here, a 60 m circle (`"lat,lon,radius"`)
+around the middle of the first route.
+
+```{r avoid}
+mid <- rt[nrow(rt) %/% 2, ]
+blk <- sprintf("%f,%f,60", mid["lat"], mid["lon"])
+rt_avoid <- route(4.1731, 73.5050, 4.1760, 73.5175, avoid = blk)
+c(usual = nrow(rt), avoiding = nrow(rt_avoid))
+```
+
+Boxes (`"lat1,lon1,lat2,lon2"`) and polygons (`"lat1,lon1,lat2,lon2,lat3,lon3,..."`)
+work too; separate several shapes with `";"`. With **sf**, polygons can be
+passed directly (holes are ignored):
+
+```{r avoid-sf, eval = has_sf}
+area <- sf::st_buffer(sf::st_sfc(sf::st_point(mid[c("lon", "lat")]), crs = 4326), 60)
+rt_avoid <- route(4.1731, 73.5050, 4.1760, 73.5175, avoid = area)
+```
+
+```{r avoid-plot, eval = has_leaflet && has_sf}
+leaflet() %>%
+  addProviderTiles("Esri.WorldStreetMap") %>%
+  addPolygons(data = area, color = "red", label = "blocked") %>%
+  addPolylines(lng = rt[, "lon"], lat = rt[, "lat"], weight = 4,
+               color = "grey", label = "usual") %>%
+  addPolylines(lng = rt_avoid[, "lon"], lat = rt_avoid[, "lat"], weight = 4,
+               label = "avoiding")
+```
+
+Blocked routing can't use GraphHopper's precomputed shortcuts, so it is slower
+and `threads` is ignored. A route whose start or end is inside a blocked area,
+or that is cut off by one, fails like any other unsuccessful route.
+
 ## Output formats
 
 The `output` argument controls what `route()` returns.

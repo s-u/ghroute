@@ -23,7 +23,7 @@ router(osm.file, path = "graphhopper-cache", profiles = "car", open = TRUE,
 
 route(x, ...)
 \method{route}{matrix}(x, profile, times, alt=FALSE, output=c("matrix","sf","gh"),
-             silent=FALSE, threads=1L, router=.default(), ...)
+             silent=FALSE, threads=1L, router=.default(), avoid=NULL, ...)
 \method{route}{default}(x, start.lon, end.lat, end.lon, ...)
 
 gh.profile(name, vehicle = name, weighting = "fastest", turn.costs = FALSE)
@@ -66,6 +66,11 @@ gh.translation(locale)
   For large matrices on private machines \code{parallel::detectCores()}
   or similar may make sense}
   \item{router}{object returned from the \code{router()} function}
+  \item{avoid}{optional areas the routes must not pass through: an
+    \code{sf}/\code{sfc} object of \code{POLYGON}/\code{MULTIPOLYGON}
+    geometries (outer rings only; holes are ignored), or a character
+    string in GraphHopper's \code{block_area} format (see Details).
+    Every road segment touching one of the areas is blocked.}
   \item{name}{string, name of the profile}
   \item{vehicle}{string, mode of transport}
   \item{weighting}{string, weighting type}
@@ -91,6 +96,17 @@ The scalar (default) version is just a wrapper for
 Note that due to R method argument consistency requirements the first
 argument of the default method is actually called \code{x} even though
 it would better be named \code{start.lat}.
+
+\code{avoid} routes around areas using GraphHopper's \code{block_area}
+request hint. As a string, shapes are separated by \code{";"} and each
+shape is \code{"lat,lon,radius"} (a circle, radius in metres),
+\code{"lat1,lon1,lat2,lon2"} (a box) or
+\code{"lat1,lon1,lat2,lon2,lat3,lon3,..."} (a polygon). Blocked routing
+cannot use the pre-computed contraction hierarchies, so each route is
+computed one at a time with GraphHopper's flexible solver (slower,
+\code{threads} is ignored). Routes whose start or end lies inside a
+blocked area, or that are cut off by one, fail like any other
+unsuccessful route.
 
 \code{gh.translation} loads translation from GraphHopper for
 a given language locale and return the corresponding Java object.
