@@ -111,14 +111,19 @@ public class GHRouter {
 	    points.add(new GHPoint(m[i], m[i + routes]));
 	    points.add(new GHPoint(m[i + routes * 2], m[i + routes * 3]));
 	    request.setPoints(points);
-	    GHResponse response = router.route(request);
+	    GHResponse response;
+	    try {
+		response = router.route(request);
+	    } catch (RuntimeException e) {
+		/* don't let one bad request kill the worker (and leave the
+		   remaining routes unprocessed) - record it as a failure */
+		response = new GHResponse();
+		response.addError(e);
+	    }
 	    success[i] = !response.hasErrors();
-	    if (firstOnly) {
-		/* sadly, GHResponse has no way to ask isEmpty()
-		   and yet getBest() will fail in that case so have to get all and check */
-		List<ResponsePath> r_paths = response.getAll();
-		paths[i] = (r_paths == null || r_paths.size() < 1) ? null : response.getBest();
-	    } else responses[i] = response;
+	    if (firstOnly)
+		paths[i] = firstValidPath(response);
+	    else responses[i] = response;
 	    i = isParallel ? getNextRouteIndex() : (i + 1);
 	}
     }
@@ -158,7 +163,7 @@ public class GHRouter {
 	double times[] = new double[routes];
 	int i = 0;
 	while (i < routes) {
-	    ResponsePath path = firstOnly ? paths[i] : responses[i].getBest();
+	    ResponsePath path = getBestPath(i);
 	    times[i++] = (path == null) ? NA_REAL : (((double)path.getTime()) / 1000.0);
 	}
 	return times;
@@ -168,18 +173,32 @@ public class GHRouter {
 	double dist[] = new double[routes];
 	int i = 0;
 	while (i < routes) {
-	    ResponsePath path = firstOnly ? paths[i] : responses[i].getBest();
+	    ResponsePath path = getBestPath(i);
 	    dist[i++] = (path == null) ? NA_REAL : path.getDistance();
 	}
 	return dist;
     }
 
-    /* may return null if there are no paths */
+    /* Returns the best path of a response or null if there is none.
+       A failed route (e.g. "Connection between locations not found")
+       still carries a ResponsePath, but it has errors and any call to
+       getPoints()/getDistance()/getTime() on it throws, so such paths
+       are treated as missing. */
+    static ResponsePath firstValidPath(GHResponse response) {
+	if (response == null)
+	    return null;
+	/* GHResponse has no isEmpty() and getBest() fails if there
+	   are no paths, so get all and check */
+	List<ResponsePath> r_paths = response.getAll();
+	if (r_paths == null || r_paths.size() < 1)
+	    return null;
+	ResponsePath path = r_paths.get(0);
+	return (path == null || path.hasErrors()) ? null : path;
+    }
+
+    /* may return null if there are no (valid) paths */
     public final ResponsePath getBestPath(int route) {
-	if (firstOnly)
-	    return paths[route];
-	List<ResponsePath> paths = responses[route].getAll();
-	return (paths == null || paths.size() < 1) ? null : paths.get(0);
+	return firstOnly ? paths[route] : firstValidPath(responses[route]);
     }
 
     public double[] getPoints(int route) throws ArrayIndexOutOfBoundsException {

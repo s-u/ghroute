@@ -1,0 +1,12 @@
+.Rproj.user
+.Rhistory
+.RData
+docs/
+inst/doc
+vignettes/*.html
+vignettes/osm/
+vignettes/gh-cache*/
+/doc/
+/Meta/
+tests/testthat/osm/
+tests/testthat/gh-cache*/

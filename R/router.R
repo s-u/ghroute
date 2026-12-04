@@ -18,13 +18,35 @@ gh.profile <- function(name, vehicle=name, weighting="fastest", turn.costs=FALSE
 
 .default <- function() if (is.null(gh$router)) stop("No default router is present") else gh$router
 
+gh.profiles <- function(router = .default()) {
+	if (inherits(router, "GHRoutes"))
+		router <- router$router
+	h <- .jcall(router, "Lcom/graphhopper/GraphHopper;", "getGraphHopper")
+	pl <- .jcall(h, "Ljava/util/List;", "getProfiles")
+	n <- .jcall(pl, "I", "size")
+	if (n == 0L)
+		return(data.frame(name = character(), vehicle = character(),
+		                  weighting = character(), turn.costs = logical(),
+		                  default = logical(), stringsAsFactors = FALSE))
+	rows <- lapply(seq_len(n), function(i) {
+		p <- .jcall(pl, "Ljava/lang/Object;", "get", as.integer(i - 1L))
+		data.frame(name = .jcall(p, "S", "getName"),
+		           vehicle = .jcall(p, "S", "getVehicle"),
+		           weighting = .jcall(p, "S", "getWeighting"),
+		           turn.costs = .jcall(p, "Z", "isTurnCosts"),
+		           default = i == 1L,
+		           stringsAsFactors = FALSE)
+	})
+	do.call(rbind, rows)
+}
+
 router <- function(osm.file, path="graphhopper-cache", profiles="car", open=TRUE, make.default=TRUE) {
 	osm.file <- path.expand(osm.file)
 	path <- path.expand(path)
 	if (!file.exists(osm.file)) stop("osm.file does not exist")
 	if (is.character(profiles))
 		profiles <- lapply(profiles, gh.profile)
-	if (!is.list(profiles) && is(profiles, "jobjRef")) ## allow non-wrapped profile
+	if (!is.list(profiles) && methods::is(profiles, "jobjRef")) ## allow non-wrapped profile
 		profiles <- list(profiles)
 	if (!is.list(profiles))
 		stop("profiles must be either a character vector or a list of profile objects from gh.profile()")
@@ -50,7 +72,7 @@ route <- function(x, ...)
     UseMethod("route")
 
 route.matrix <- function(x, profile, times, alt=FALSE, output=c("matrix","sf","gh"), silent=FALSE,
-	                 threads=1L, router=.default(), ...) {
+	                 threads=1L, router=.default(), avoid=NULL, ...) {
     output <- match.arg(output)
     switch (output,
             matrix=,
@@ -58,7 +80,12 @@ route.matrix <- function(x, profile, times, alt=FALSE, output=c("matrix","sf","g
                     warning("only gh output supports alternative routes, returning best route only")
                     alt <- FALSE
                 })
-    if (missing(profile)) profile <- gh$default.profile
+    if (missing(profile)) {
+        prof <- gh.profiles(router)
+        if (!nrow(prof)) stop("The router has no profiles")
+        profile <- prof$name[1L]
+    } else if (methods::is(profile, "jobjRef"))
+        profile <- .jcall(profile, "S", "getName")
     if (ncol(x) == 2) { ## one route, many points
         if (nrow(x) < 2)
             stop("Need at least two waypoints")
@@ -70,6 +97,25 @@ route.matrix <- function(x, profile, times, alt=FALSE, output=c("matrix","sf","g
     if (ncol(x) != 4)
         stop("Input matrix must have four columns: lat1, lon1, lat2 and lon2")
     storage.mode(x) <- "double"
+
+    block <- .block_area(avoid)
+    if (!is.null(block)) {
+        r <- .route_blocked(x, profile, isTRUE(alt), router, block)
+        if (!silent && !all(r$success))
+            warning("Warning, ", sum(!r$success), " routes were not successful")
+        if (output == "gh")
+            return(structure(list(success = r$success, paths = r$paths,
+                                  responses = r$responses, points = r$points,
+                                  router = router), class = "GHRoutes"))
+        if (output == "matrix")
+            return(if (nrow(x) == 1) r$points[, 1:2, drop = FALSE] else r$points)
+        l <- lapply(seq_len(nrow(x)), function(i)
+            sf::st_linestring(r$points[r$points[, 3] == i, 2:1, drop = FALSE]))
+        df <- data.frame(time = r$times, dist = r$dists)
+        sf::st_geometry(df) <- sf::st_sfc(l, crs = 4326)
+        return(df)
+    }
+
     succ <- if (missing(threads) || threads < 2L)
        .jcall(router, "[Z", "routeMatrix", x, profile, if (isTRUE(alt)) FALSE else TRUE)
     else

@@ -14,6 +14,8 @@
 \code{route} computes a route using the specified router.
 
 \code{gh.profile} defines a new routing profile
+
+\code{gh.profiles} lists the profiles configured for a router.
 }
 \usage{
 router(osm.file, path = "graphhopper-cache", profiles = "car", open = TRUE,
@@ -21,7 +23,7 @@ router(osm.file, path = "graphhopper-cache", profiles = "car", open = TRUE,
 
 route(x, ...)
 \method{route}{matrix}(x, profile, times, alt=FALSE, output=c("matrix","sf","gh"),
-             silent=FALSE, threads=1L, router=.default(), ...)
+             silent=FALSE, threads=1L, router=.default(), avoid=NULL, ...)
 \method{route}{default}(x, start.lon, end.lat, end.lon, ...)
 
 gh.profile(name, vehicle = name, weighting = "fastest", turn.costs = FALSE)
@@ -47,8 +49,9 @@ gh.translation(locale)
   \item{start.lon}{scalar numeric, longitude of the starting point}
   \item{end.lat}{scalar numeric, latitude of the end point}
   \item{end.lon}{scalar numeric, longitude of the end point}
-  \item{profile}{either a string or a \code{ghprofile} object. If not
-    specified, defaults to the first profile of the router}
+  \item{profile}{either a string or an object returned by
+    \code{gh.profile()}. If not specified, defaults to the first profile
+    configured for \code{router}}
   \item{output}{desired output format: \code{"matrix"} for a matrix
     describing the paths, \code{"sf"} for a data frame with a
     \code{"sfc"} geometry column or \code{"gh"} GraphHoppe objects.}
@@ -63,6 +66,11 @@ gh.translation(locale)
   For large matrices on private machines \code{parallel::detectCores()}
   or similar may make sense}
   \item{router}{object returned from the \code{router()} function}
+  \item{avoid}{optional areas the routes must not pass through: an
+    \code{sf}/\code{sfc} object of \code{POLYGON}/\code{MULTIPOLYGON}
+    geometries (outer rings only; holes are ignored), or a character
+    string in GraphHopper's \code{block_area} format (see Details).
+    Every road segment touching one of the areas is blocked.}
   \item{name}{string, name of the profile}
   \item{vehicle}{string, mode of transport}
   \item{weighting}{string, weighting type}
@@ -88,6 +96,17 @@ The scalar (default) version is just a wrapper for
 Note that due to R method argument consistency requirements the first
 argument of the default method is actually called \code{x} even though
 it would better be named \code{start.lat}.
+
+\code{avoid} routes around areas using GraphHopper's \code{block_area}
+request hint. As a string, shapes are separated by \code{";"} and each
+shape is \code{"lat,lon,radius"} (a circle, radius in metres),
+\code{"lat1,lon1,lat2,lon2"} (a box) or
+\code{"lat1,lon1,lat2,lon2,lat3,lon3,..."} (a polygon). Blocked routing
+cannot use the pre-computed contraction hierarchies, so each route is
+computed one at a time with GraphHopper's flexible solver (slower,
+\code{threads} is ignored). Routes whose start or end lies inside a
+blocked area, or that are cut off by one, fail like any other
+unsuccessful route.
 
 \code{gh.translation} loads translation from GraphHopper for
 a given language locale and return the corresponding Java object.
@@ -123,6 +142,9 @@ alternative routes.
 \code{com.graphhopper.config.Profile}. Note that since it is a Java
 object it can be modified by calling methods on it before passing
 it to \code{router}.
+
+\code{gh.profiles} returns a data frame with the columns \code{name},
+\code{vehicle}, \code{weighting}, \code{turn.costs} and \code{default}.
 }
 %\references{
 %}
@@ -157,33 +179,35 @@ are also automatically added to the contraction hierarchies
 (see \code{profiles_ch:} section and
 \code{com.graphhopper.config.CHProfile}).
 }
-%\seealso{
-%}
+\seealso{
+  \code{\link{GHRoutes}}, \code{\link{gh.instructions}},
+  \code{\link{gh.profiles}}
+}
 \examples{
 dst <- tempfile("osm", fileext=".pbf")
 cache <- tempfile("router-cache")
 
-## download OSM map of Cyprus
-download.file("https://download.geofabrik.de/europe/cyprus-latest.osm.pbf", dst, mode="wb")
+## download OSM map of the Maldives
+download.file("https://download.geofabrik.de/asia/maldives-latest.osm.pbf", dst, mode="wb")
 
 library(ghroute)
-## create router for Cyprus with defaults car and fastest
+## create router for the Maldives with defaults car and fastest
 router(dst, cache)
 
 ## compute single route between two points
-rt = route(34.7592, 32.4123, 34.7996, 32.4517)
+rt = route(4.1731, 73.5050, 4.1760, 73.5175)
 
 ## by default the result is a lat/lon matrix
 str(rt)
 
 par(mar=rep(0,4))
-plot(rt[,2], rt[,1], ty='l', asp=1/cos(32.4/180*pi))
+plot(rt[,2], rt[,1], ty='l', asp=1/cos(4.2/180*pi))
 
 ## it is also possible to compute multiple different
 ## routes by supplying a start-end matrix
-m = matrix(c(34.7592, 32.4123, 34.7996, 32.4517,
-             34.7592, 32.4123, 34.6791, 33.044,
-             34.9827, 33.7348, 35.1716, 33.3616),,4,TRUE)
+m = matrix(c( 4.1731, 73.5050,  4.1760, 73.5175,
+              4.1731, 73.5050,  4.2120, 73.5420,
+             -0.6930, 73.1560, -0.6050, 73.0880),,4,TRUE)
 
 ## the result is a big matrix with "index" column
 ## refering to the input row
@@ -196,7 +220,7 @@ str(rts)
 res = rts2list(rts, nrow(m))
 str(res)
 
-plot(rts[,2], rts[,1], ty='n', asp=1/cos(32.4/180*pi))
+plot(rts[,2], rts[,1], ty='n', asp=1/cos(4.2/180*pi))
 for (o in res) lines(o[,2], o[,1])
 
 ## if you have sf package, you can get sfc instead:
@@ -214,14 +238,14 @@ rts
 
 rts[[1]]
 
-## expert use - return turn-by-turn instructions by querying the Java object
-## get the instructions object
-ins <- rts[[1]]$path$getInstructions()
-## use English locale
-tr <- gh.translation("en")
-## get the descriptions
-sapply(seq.int(ins$size()),
-       function(j) ins$get(j - 1L)$getTurnDescription(tr))
+## turn-by-turn instructions as a data frame
+gh.instructions(rts[[1]])
+
+## all routes at once, with sf geometries if sf is available
+if (have.sf) print(gh.instructions(rts, geometry = "sf"))
+
+## profiles configured for the default router
+gh.profiles()
 
 ## clean up
 unlink(c(dst, cache), TRUE, FALSE, FALSE)

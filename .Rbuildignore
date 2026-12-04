@@ -1,0 +1,12 @@
+^_pkgdown\.yml$
+^docs$
+^pkgdown$
+^\.github$
+^.*\.Rproj$
+^\.Rproj\.user$
+^doc$
+^Meta$
+^tests/testthat/osm$
+^tests/testthat/gh-cache
+^README\.Rmd$
+^PLAN\.md$
